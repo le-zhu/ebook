@@ -9,10 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -121,73 +121,60 @@ fun ReaderChromeScaffold(
             contentColor = animatedChromeText,
             shadowElevation = FloatingPanelElevation,
         ) {
-            val topEdges = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
-            Column(
-                modifier = if (onReturnFromSearch != null) {
-                    Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(topEdges))
-                } else Modifier,
-            ) {
-                androidx.compose.animation.AnimatedVisibility(
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                ReaderToolbarRow(
                     visible = controlsVisible,
-                    enter = expandVertically(tween(220), expandFrom = Alignment.Bottom),
-                    exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom),
+                    modifier = Modifier.testTag("reader_top_bar")
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                        .heightIn(min = TallControlHeight)
+                        .padding(horizontal = 6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("reader_top_bar")
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(topEdges))
-                            .heightIn(min = TallControlHeight)
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier.testTag("reader_back_button"),
                     ) {
-                        IconButton(
-                            onClick = onNavigateBack,
-                            modifier = Modifier.testTag("reader_back_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = stringResource(R.string.reader_back_cd),
-                                tint = animatedChromeText,
-                            )
-                        }
-
-                        Text(
-                            text = bookTitle,
-                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = animatedChromeText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.reader_back_cd),
+                            tint = animatedChromeText,
                         )
+                    }
 
-                        IconButton(onClick = onOpenSearch, modifier = Modifier.testTag("reader_search")) {
-                            Icon(Icons.Rounded.Search, contentDescription = "全书搜索", tint = animatedChromeText)
-                        }
-                        IconButton(
-                            onClick = onToggleBookmark,
-                            modifier = Modifier.testTag("reader_bookmark_toggle"),
-                        ) {
-                            Icon(
-                                imageVector = if (isBookmarked) {
-                                    Icons.Rounded.Bookmark
+                    Text(
+                        text = bookTitle,
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = animatedChromeText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    IconButton(onClick = onOpenSearch, modifier = Modifier.testTag("reader_search")) {
+                        Icon(Icons.Rounded.Search, contentDescription = "全书搜索", tint = animatedChromeText)
+                    }
+                    IconButton(
+                        onClick = onToggleBookmark,
+                        modifier = Modifier.testTag("reader_bookmark_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = if (isBookmarked) {
+                                Icons.Rounded.Bookmark
+                            } else {
+                                Icons.Rounded.BookmarkBorder
+                            },
+                            contentDescription = stringResource(
+                                if (isBookmarked) {
+                                    R.string.reader_bookmark_remove_cd
                                 } else {
-                                    Icons.Rounded.BookmarkBorder
+                                    R.string.reader_bookmark_add_cd
                                 },
-                                contentDescription = stringResource(
-                                    if (isBookmarked) {
-                                        R.string.reader_bookmark_remove_cd
-                                    } else {
-                                        R.string.reader_bookmark_add_cd
-                                    },
-                                ),
-                                tint = if (isBookmarked) controls.primary else animatedChromeText,
-                            )
-                        }
+                            ),
+                            tint = if (isBookmarked) controls.primary else animatedChromeText,
+                        )
                     }
                 }
                 if (onReturnFromSearch != null) {
-                    Row(Modifier.fillMaxWidth().testTag("reader_return_notice"), verticalAlignment = Alignment.CenterVertically) {
+                    ReaderToolbarRow(controlsVisible, Modifier.testTag("reader_return_notice")) {
                         EbookTextButton("返回原阅读位置", onReturnFromSearch, Modifier.testTag("return_from_search"))
                         Spacer(Modifier.weight(1f))
                         IconButton(onClick = onStayAtSearchResult, modifier = Modifier.testTag("stay_at_search_result")) {
@@ -231,6 +218,17 @@ fun ReaderChromeScaffold(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReaderToolbarRow(visible: Boolean, modifier: Modifier, content: @Composable RowScope.() -> Unit) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(220), expandFrom = Alignment.Bottom),
+        exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom),
+    ) {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
 

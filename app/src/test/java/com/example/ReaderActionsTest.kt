@@ -723,21 +723,23 @@ class ReaderActionsTest {
             ui.activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
                 .firstOrNull()?.view?.findPager()?.currentItem
         }
-        find("return_from_search").assertExists()
         ui.waitUntil(10000) { chapter() == 1 }
+        ui.onNodeWithTag("return_from_search").assertDoesNotExist()
         tapReadingCenter()
+        find("return_from_search").assertIsDisplayed()
         find("reader_search").performClick()
         find("search_results").performScrollToIndex(3)
         find("search_hit_3").performClick()
+        tapReadingCenter()
         find("return_from_search").performClick()
         ui.waitUntil(10000) { chapter() == 0 }
         ui.onNodeWithTag("return_from_search").assertDoesNotExist()
 
-        tapReadingCenter()
         find("reader_search").performClick()
         find("search_results").performScrollToIndex(2)
         find("search_hit_2").performClick()
         ui.waitUntil(10000) { chapter() == 1 }
+        tapReadingCenter()
         find("stay_at_search_result").performClick()
         ui.waitForIdle()
         assertEquals(1, chapter())
@@ -855,8 +857,10 @@ class ReaderActionsTest {
         assertEquals(0, ui.runOnIdle { main.view?.findPager()?.currentItem })
         openAuxiliary()
         ui.runOnIdle { follow(navigators().last(), "b.xhtml#section") }
+        ui.waitUntil(10000) { ui.runOnIdle { navigators().size == 1 && main.view?.findPager()?.currentItem == 1 } }
+        ui.onNodeWithTag("return_from_search").assertDoesNotExist()
+        tapReadingCenter()
         find("return_from_search").assertIsDisplayed()
-        assertEquals(1, ui.runOnIdle { main.view?.findPager()?.currentItem })
         find("return_from_search").performClick()
         assertEquals(0, ui.runOnIdle { main.view?.findPager()?.currentItem })
     }
@@ -881,12 +885,13 @@ class ReaderActionsTest {
                 .apply { isAccessible = true }.invoke(bridge, 0.45, true)
             assertTrue(go("a.xhtml"))
         }
+        tapReadingCenter()
         find("return_from_search").performClick()
         assertEquals(1, ui.runOnIdle { nav()?.view?.findPager()?.currentItem })
     }
 
     @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
-    @Test fun internalLinkJumpShowsReturnBarAndReturnsToOrigin() {
+    @Test fun linkReturnIsAvailableOnlyWithTheToolbar() {
         val id = importTestBook("引用跳转", extraText = """<a id="back" href="a.xhtml#ref">*</a>普通说明。<a id="ref" href="b.xhtml#back"><sup>*</sup></a>""")
         find("book_grid_card_$id").performClick()
         fun nav() = navigators().firstOrNull { it.view != null }
@@ -896,37 +901,31 @@ class ReaderActionsTest {
         fun triggerLink() = ui.runOnIdle { follow(requireNotNull(nav()), "b.xhtml#back") }
         ui.onNodeWithTag("reader_top_bar").assertDoesNotExist()
         triggerLink()
-        val notice = find("reader_return_notice")
         ui.waitUntil(10000) { chapter() == 1 }
-        val standalone = notice.fetchSemanticsNode().boundsInRoot
-        val screen = ui.onRoot().fetchSemanticsNode().boundsInRoot
-        assertEquals(screen.topLeft, standalone.topLeft)
-        assertEquals(screen.right, standalone.right, 1f)
-        val close = find("stay_at_search_result")
-        val closeButton = close.fetchSemanticsNode().boundsInRoot
-        assertTrue(standalone.right - closeButton.right in 0f..closeButton.width / 2)
+        val notice = ui.onNodeWithTag("reader_return_notice")
+        notice.assertDoesNotExist()
         ui.onNodeWithTag("reader_top_bar").assertDoesNotExist()
         ui.onNodeWithTag("reader_progress_slider").assertDoesNotExist()
 
         tapReadingCenter()
         val toolbar = find("reader_top_bar").fetchSemanticsNode().boundsInRoot
-        val docked = notice.fetchSemanticsNode().boundsInRoot
+        val docked = notice.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(toolbar.bottom, docked.top, 1f)
         assertEquals(toolbar.width, docked.width, 1f)
-        assertEquals(standalone.size, docked.size)
-        assertEquals(standalone.left, docked.left, 1f)
-        assertTrue(standalone.top < docked.top)
-        assertEquals(closeButton.right, close.fetchSemanticsNode().boundsInRoot.right, 1f)
-        ui.onAllNodesWithTag("return_from_search").assertCountEquals(1)
+        val close = find("stay_at_search_result").fetchSemanticsNode().boundsInRoot
+        assertTrue(docked.right - close.right in 0f..close.width / 2)
         tapReadingCenter()
-        assertEquals(standalone, notice.fetchSemanticsNode().boundsInRoot)
+        notice.assertDoesNotExist()
 
+        tapReadingCenter()
         find("return_from_search").performClick()
         ui.waitUntil(10000) { chapter() == 0 }
         ui.onNodeWithTag("return_from_search").assertDoesNotExist()
 
         triggerLink()
         ui.waitUntil(10000) { chapter() == 1 }
+        notice.assertDoesNotExist()
+        tapReadingCenter()
         find("stay_at_search_result").performClick()
         ui.waitForIdle()
         assertEquals(1, chapter())
