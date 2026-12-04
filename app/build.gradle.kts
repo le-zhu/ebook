@@ -14,8 +14,8 @@ android {
     applicationId = "com.aistudio.epubreader.mkyrqt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 46
-    versionName = "1.10.5"
+    versionCode = 47
+    versionName = "1.10.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

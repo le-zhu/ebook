@@ -41,7 +41,7 @@ data class ReaderUiState(
     val canReturnFromSearch: Boolean = false,
     val searchHighlight: Locator? = null,
     val preferences: ReaderPreferences = ReaderPreferences.Default,
-    val controlsVisible: Boolean = true,
+    val controlsVisible: Boolean = false,
     val error: String? = null,
 ) {
     val currentChapterTitle get() = section?.title
@@ -148,7 +148,7 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
         }
     }
 
-    fun selectToc(item: TocItem): Boolean {
+    private fun goToChapter(item: TocItem): Boolean {
         val target = item.destination ?: return false
         return goToTarget(target.chapterIndex, target.href)
     }
@@ -165,14 +165,20 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
         return navigator?.go(target, false) == true
     }
 
+    fun selectToc(item: TocItem) = finishContentsJump(goToChapter(item))
+
     fun selectBookmark(mark: Bookmark) {
         cancelSeek()
         val place = mark.locator
-        if (place != null) navigator?.go(place, false) else goToTarget(mark.chapterIndex, null)
+        finishContentsJump(if (place != null) navigator?.go(place, false) == true else goToTarget(mark.chapterIndex, null))
     }
 
-    fun goToPreviousChapter() = state.value.previousChapter?.let(::selectToc) == true
-    fun goToNextChapter() = state.value.nextChapter?.let(::selectToc) == true
+    private fun finishContentsJump(accepted: Boolean) {
+        if (accepted) state.update { it.copy(controlsVisible = false) }
+    }
+
+    fun goToPreviousChapter() = state.value.previousChapter?.let(::goToChapter) == true
+    fun goToNextChapter() = state.value.nextChapter?.let(::goToChapter) == true
 
     fun previewSeek(value: Float) {
         seekJob?.cancel()
@@ -227,7 +233,7 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
     fun openPanel(panel: ReaderPanel) {
         linkLookup?.cancel()
         if (state.value.panel == ReaderPanel.SEARCH && panel != ReaderPanel.SEARCH) search.dismiss()
-        state.update { it.copy(panel = panel, controlsVisible = true) }
+        state.update { it.copy(panel = panel) }
     }
 
     fun dismissPanel(panel: ReaderPanel) {
@@ -307,7 +313,7 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
 
     private fun rememberReturn(origin: Locator, highlight: Locator?) {
         if (!saved.contains("searchOrigin")) saved["searchOrigin"] = origin.toJSON().toString()
-        state.update { it.copy(canReturnFromSearch = true, searchHighlight = highlight, controlsVisible = true, auxiliaryPage = null) }
+        state.update { it.copy(canReturnFromSearch = true, searchHighlight = highlight, controlsVisible = false, auxiliaryPage = null) }
     }
 
     fun returnFromSearch() {

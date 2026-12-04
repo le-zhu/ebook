@@ -77,6 +77,18 @@ class ReaderActionsTest {
 
     private fun navigators() = ui.activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
 
+    private fun tapReadingCenter() {
+        ui.waitUntil(10000) { ui.runOnIdle { (navigators().singleOrNull()?.view?.width ?: 0) > 0 } }
+        ui.runOnIdle {
+            val nav = navigators().single()
+            val view = nav.requireView()
+            // Robolectric's WebView does not dispatch JavaScript taps. Use Readium's native tap callback.
+            val getter = nav.javaClass.getMethod("getWebViewListener\$readium_navigator")
+            val tap = getter.returnType.methods.single { it.name == "onTap" }
+            assertEquals(true, tap.invoke(getter.invoke(nav), android.graphics.PointF(view.width / 2f, view.height / 2f), null))
+        }
+    }
+
     @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
     private fun follow(nav: EpubNavigatorFragment, href: String) {
         val listener = nav.javaClass.getMethod("getListener\$readium_navigator").invoke(nav) as EpubNavigatorFragment.Listener
@@ -164,6 +176,7 @@ class ReaderActionsTest {
             assertTrue("$tag: $bounds", bounds.height >= with(ui.density) { 47.dp.toPx() })
         }
         find("book_detail_read_button").performTouchInput { click() }
+        tapReadingCenter()
         find("reader_top_bar").assertIsDisplayed()
     }
 
@@ -197,6 +210,7 @@ class ReaderActionsTest {
         val app = ui.activity.application as ReaderApplication
         runBlocking { app.library.updatePreferences { it.copy(theme = ReaderTheme.AMOLED_BLACK) } }
         find("book_grid_card_$id").performClick()
+        tapReadingCenter()
         find("reader_top_bar").assertIsDisplayed()
         val window = ui.activity.window
         val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -299,6 +313,7 @@ class ReaderActionsTest {
         pinch(false); expectColumns(2)
         pinch(false); expectColumns(2)
         ui.onAllNodes(cards).onFirst().performClick()
+        tapReadingCenter()
         find("reader_top_bar").assertExists()
     }
 
@@ -309,6 +324,7 @@ class ReaderActionsTest {
         shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
         val id = runBlocking { app.library.import(uri).first.id }
         find("book_grid_card_$id").performClick()
+        tapReadingCenter()
         val slider = find("reader_progress_slider")
         ui.waitUntil(10000) { ui.runOnIdle {
             ui.activity.supportFragmentManager.fragments.any { it is EpubNavigatorFragment && it.view != null }
@@ -500,6 +516,7 @@ class ReaderActionsTest {
         ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
             and hasAnyAncestor(hasTestTag("book_detail_sheet")), useUnmergedTree = true).assertDoesNotExist()
         find("book_detail_read_button").performClick()
+        tapReadingCenter()
         assertEquals(panel, fill("reader_top_bar", 0.15f))
         assertEquals(shelfHeaderBottom, find("reader_top_bar").fetchSemanticsNode().boundsInRoot.bottom, 1f)
         assertEquals(panel, fill("reader_bottom_capsule", 0.05f))
@@ -531,11 +548,13 @@ class ReaderActionsTest {
         expectBookmarkNotice(R.string.reader_bookmark_removed)
         find("sheet_tab_toc").performClick()
         find("toc_item_toc.0").performClick()
+        tapReadingCenter()
         find("reader_search").performClick()
         assertEquals(panel, fill("search_sheet", 0.015f, 0.025f))
         find("search_query").performTextInput("正文")
         find("search_query").performImeAction()
         find("search_hit_0").performClick()
+        tapReadingCenter()
         val slider = find("reader_progress_slider")
         ui.waitUntil(10000) { ui.runOnIdle {
             ui.activity.supportFragmentManager.fragments.any { it is EpubNavigatorFragment && it.view != null }
@@ -564,6 +583,7 @@ class ReaderActionsTest {
         shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
         val id = runBlocking { app.library.import(uri).first.id }
         find("book_grid_card_$id").performClick()
+        tapReadingCenter()
         find("reader_settings_button").performClick()
         fun hasLayout(original: Boolean, pageMargin: Double = if (original) 1.0 else 22.0) = ui.runOnIdle {
             val navigator = ui.activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().firstOrNull()
@@ -606,6 +626,7 @@ class ReaderActionsTest {
         shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
         val id = runBlocking { app.library.import(uri).first.id }
         find("book_grid_card_$id").performClick()
+        tapReadingCenter()
         find("reader_capsule_toc_button").assertTextContains("目录 / 书签")
         find("reader_prev_chapter_button").assertIsNotEnabled()
         fun page() = ui.runOnIdle {
@@ -640,6 +661,7 @@ class ReaderActionsTest {
         shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
         val id = runBlocking { app.library.import(uri).first.id }
         find("book_grid_card_$id").performClick()
+        tapReadingCenter()
         find("reader_search").performClick()
         find("search_query").performTextInput("测试词")
         ui.onNodeWithTag("sheet_section_divider").assertDoesNotExist()
@@ -689,6 +711,7 @@ class ReaderActionsTest {
         shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
         val id = runBlocking { app.library.import(uri).first.id }
         find("book_grid_card_$id").performClick()
+        tapReadingCenter()
         find("reader_search").performClick()
         find("search_query").performTextInput("正文")
         find("search_query").performImeAction()
@@ -702,6 +725,7 @@ class ReaderActionsTest {
         }
         find("return_from_search").assertExists()
         ui.waitUntil(10000) { chapter() == 1 }
+        tapReadingCenter()
         find("reader_search").performClick()
         find("search_results").performScrollToIndex(3)
         find("search_hit_3").performClick()
@@ -709,6 +733,7 @@ class ReaderActionsTest {
         ui.waitUntil(10000) { chapter() == 0 }
         ui.onNodeWithTag("return_from_search").assertDoesNotExist()
 
+        tapReadingCenter()
         find("reader_search").performClick()
         find("search_results").performScrollToIndex(2)
         find("search_hit_2").performClick()
@@ -751,6 +776,7 @@ class ReaderActionsTest {
         val endnote = """<span xmlns:ops="http://www.idpf.org/2007/ops" ops:type="endnote"><i id="tail">尾注</i>正文。</span>"""
         val id = importTestBook("脚注测试", extraText = ref + note + endnote)
         find("book_grid_card_$id").performClick()
+        tapReadingCenter()
         fun fragment() = ui.activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().firstOrNull()
         fun web() = (fragment()?.view as? ViewGroup)?.descendants?.filterIsInstance<WebView>()?.firstOrNull()
         ui.waitUntil(10000) { ui.runOnIdle { web() != null && fragment()?.view?.findPager()?.currentItem == 0 } }
@@ -868,9 +894,24 @@ class ReaderActionsTest {
         ui.waitUntil(10000) { chapter() == 0 }
 
         fun triggerLink() = ui.runOnIdle { follow(requireNotNull(nav()), "b.xhtml#back") }
+        ui.onNodeWithTag("reader_top_bar").assertDoesNotExist()
         triggerLink()
-        find("return_from_search").assertExists()
+        val notice = find("reader_return_notice")
         ui.waitUntil(10000) { chapter() == 1 }
+        val floating = notice.fetchSemanticsNode().boundsInRoot
+        ui.onNodeWithTag("reader_top_bar").assertDoesNotExist()
+        ui.onNodeWithTag("reader_progress_slider").assertDoesNotExist()
+
+        tapReadingCenter()
+        val toolbar = find("reader_top_bar").fetchSemanticsNode().boundsInRoot
+        val docked = notice.fetchSemanticsNode().boundsInRoot
+        assertEquals(toolbar.bottom, docked.top, 1f)
+        assertEquals(toolbar.width, docked.width, 1f)
+        assertTrue(floating.width < docked.width)
+        assertTrue(floating.top < docked.top)
+        ui.onAllNodesWithTag("return_from_search").assertCountEquals(1)
+        tapReadingCenter()
+        assertEquals(floating, notice.fetchSemanticsNode().boundsInRoot)
 
         find("return_from_search").performClick()
         ui.waitUntil(10000) { chapter() == 0 }
