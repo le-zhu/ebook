@@ -898,7 +898,13 @@ class ReaderActionsTest {
         triggerLink()
         val notice = find("reader_return_notice")
         ui.waitUntil(10000) { chapter() == 1 }
-        val floating = notice.fetchSemanticsNode().boundsInRoot
+        val standalone = notice.fetchSemanticsNode().boundsInRoot
+        val screen = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(screen.topLeft, standalone.topLeft)
+        assertEquals(screen.right, standalone.right, 1f)
+        val close = find("stay_at_search_result")
+        val closeButton = close.fetchSemanticsNode().boundsInRoot
+        assertTrue(standalone.right - closeButton.right in 0f..closeButton.width / 2)
         ui.onNodeWithTag("reader_top_bar").assertDoesNotExist()
         ui.onNodeWithTag("reader_progress_slider").assertDoesNotExist()
 
@@ -907,11 +913,13 @@ class ReaderActionsTest {
         val docked = notice.fetchSemanticsNode().boundsInRoot
         assertEquals(toolbar.bottom, docked.top, 1f)
         assertEquals(toolbar.width, docked.width, 1f)
-        assertTrue(floating.width < docked.width)
-        assertTrue(floating.top < docked.top)
+        assertEquals(standalone.size, docked.size)
+        assertEquals(standalone.left, docked.left, 1f)
+        assertTrue(standalone.top < docked.top)
+        assertEquals(closeButton.right, close.fetchSemanticsNode().boundsInRoot.right, 1f)
         ui.onAllNodesWithTag("return_from_search").assertCountEquals(1)
         tapReadingCenter()
-        assertEquals(floating, notice.fetchSemanticsNode().boundsInRoot)
+        assertEquals(standalone, notice.fetchSemanticsNode().boundsInRoot)
 
         find("return_from_search").performClick()
         ui.waitUntil(10000) { chapter() == 0 }

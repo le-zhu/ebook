@@ -1,7 +1,6 @@
 package com.example.ui.reader
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,11 +23,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
@@ -118,24 +115,28 @@ fun ReaderChromeScaffold(
         // Reading viewport underneath the overlays
         readerContent(Modifier.fillMaxSize())
 
-        val chromeDuration = if (controlsVisible) 220 else 180
-        val docked by animateFloatAsState(if (controlsVisible) 1f else 0f, tween(chromeDuration), label = "return_dock")
-        Column(Modifier.align(Alignment.TopStart)) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = controlsVisible,
-                enter = expandVertically(tween(220), expandFrom = Alignment.Bottom),
-                exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom),
+        Surface(
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+            color = animatedChromeSurface,
+            contentColor = animatedChromeText,
+            shadowElevation = FloatingPanelElevation,
+        ) {
+            val topEdges = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+            Column(
+                modifier = if (onReturnFromSearch != null) {
+                    Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(topEdges))
+                } else Modifier,
             ) {
-                Surface(
-                    color = animatedChromeSurface,
-                    contentColor = animatedChromeText,
-                    shadowElevation = if (onReturnFromSearch == null) FloatingPanelElevation else 0.dp,
-                    modifier = Modifier.fillMaxWidth().testTag("reader_top_bar"),
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = controlsVisible,
+                    enter = expandVertically(tween(220), expandFrom = Alignment.Bottom),
+                    exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding()
+                            .testTag("reader_top_bar")
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(topEdges))
                             .heightIn(min = TallControlHeight)
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -185,22 +186,10 @@ fun ReaderChromeScaffold(
                         }
                     }
                 }
-            }
-            if (onReturnFromSearch != null) {
-                val floating = 1f - docked
-                val topInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
-                Surface(
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                        .padding(start = 16.dp * floating, end = 16.dp * floating, top = (topInset + 8.dp) * floating)
-                        .testTag("reader_return_notice"),
-                    shape = RoundedCornerShape(16.dp * floating),
-                    color = animatedChromeSurface,
-                    contentColor = animatedChromeText,
-                    shadowElevation = FloatingPanelElevation,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onReturnFromSearch != null) {
+                    Row(Modifier.fillMaxWidth().testTag("reader_return_notice"), verticalAlignment = Alignment.CenterVertically) {
                         EbookTextButton("返回原阅读位置", onReturnFromSearch, Modifier.testTag("return_from_search"))
-                        Spacer(Modifier.weight(1f, fill = false).fillMaxWidth(docked))
+                        Spacer(Modifier.weight(1f))
                         IconButton(onClick = onStayAtSearchResult, modifier = Modifier.testTag("stay_at_search_result")) {
                             Icon(Icons.Rounded.Close, contentDescription = "留在当前位置")
                         }
