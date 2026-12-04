@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.LocalLibrary
+import com.example.data.EpubBooks
+import com.example.data.READER_LINKS_ASSET
 import com.example.data.LibraryDatabase
 import com.example.data.withContents
 import com.example.model.LayoutMode
@@ -26,7 +28,9 @@ import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.jsoup.Jsoup
 import org.readium.r2.shared.publication.services.locateProgression
+import org.readium.r2.shared.util.use
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -41,6 +45,18 @@ class LocalReaderTest {
         Uri.parse("content://books.test/document/$name").also { uri ->
             resolver.registerInputStreamSupplier(uri) { bytes.inputStream() }
         }
+
+    @Test fun openedChaptersAndAuxiliaryPagesLoadThePackagedLinkHandlerOnce() = runBlocking {
+        val file = java.io.File(context.cacheDir, "links.epub").apply { writeBytes(epub("链接测试")) }
+        EpubBooks(context).open(file).use { publication ->
+            val documents = (publication.readingOrder + publication.resources).filter { it.mediaType?.isHtml == true }
+            for (link in documents) {
+                val html = publication.get(link)!!.use { it.read().getOrNull()!! }.decodeToString()
+                val scripts = Jsoup.parse(html).head().select("script[src='https://readium_assets/$READER_LINKS_ASSET']")
+                assertEquals(link.href.toString(), 1, scripts.size)
+            }
+        }
+    }
 
     @Test fun importReadResumeBookmarkAndUndo() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

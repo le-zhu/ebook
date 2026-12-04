@@ -15,13 +15,15 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import org.readium.r2.shared.publication.Link
+import org.readium.r2.shared.publication.Manifest
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.indexOfFirstWithHref
 import org.readium.r2.shared.publication.services.coverFitting
 import org.readium.r2.shared.publication.services.isRestricted
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.Try
-import org.readium.r2.shared.util.resource.TransformingContainer
+import org.readium.r2.shared.util.data.Container
+import org.readium.r2.shared.util.resource.Resource
 import org.readium.r2.shared.util.resource.map
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.util.asset.AssetRetriever
@@ -32,26 +34,36 @@ import org.readium.r2.streamer.parser.epub.EpubParser
 
 internal const val READER_LINKS_ASSET = "reader-links.js"
 
+@OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
+private class ReaderDocuments(
+    private val source: Container<Resource>,
+    manifest: Manifest,
+) : Container<Resource> by source {
+    private val documents = (manifest.readingOrder + manifest.resources)
+        .filter { it.mediaType?.isHtml == true }
+        .associateBy { it.url() }
+    private val script = """<script defer="defer" src="${EpubNavigatorFragment.assetUrl(READER_LINKS_ASSET)}"></script>"""
+
+    override fun get(url: Url): Resource? {
+        val resource = source[url] ?: return null
+        val type = documents[url]?.mediaType ?: return resource
+        return resource.map { bytes ->
+            // Keep the source bytes intact outside the inserted ASCII tag.
+            val charset = type.charset ?: Charsets.ISO_8859_1
+            val html = bytes.toString(charset)
+            val head = html.indexOf("</head>", ignoreCase = true)
+            if (head < 0) return@map Try.success(bytes)
+            val updated = StringBuilder(html).insert(head, script)
+            Try.success(updated.toString().toByteArray(charset))
+        }
+    }
+}
+
 internal class EpubBooks(private val context: Context) {
     val directory = File(context.filesDir, "epub-library").apply { mkdirs() }
     private val http = DefaultHttpClient()
     private val assets = AssetRetriever(context.contentResolver, http)
-    @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
-    private val opener = PublicationOpener(EpubParser(http)) {
-        // Install the document handler during parsing, including in Readium's preloaded pages.
-        val script = """<script defer="defer" src="${EpubNavigatorFragment.assetUrl(READER_LINKS_ASSET)}"></script>"""
-        val documents = (manifest.readingOrder + manifest.resources).filter { it.mediaType?.isHtml == true }.associateBy { it.url() }
-        container = TransformingContainer(container) { url, resource ->
-            val type = documents[url]?.mediaType
-            if (type == null) resource else resource.map { bytes ->
-                // Keep the source bytes intact outside the inserted ASCII tag.
-                val charset = type.charset ?: Charsets.ISO_8859_1
-                val html = bytes.toString(charset)
-                val head = html.indexOf("</head>", ignoreCase = true)
-                Try.success(if (head < 0) bytes else StringBuilder(html).insert(head, script).toString().toByteArray(charset))
-            }
-        }
-    }
+    private val opener = PublicationOpener(EpubParser(http))
 
     fun file(id: String) = File(directory, "$id.epub")
     fun cover(id: String) = File(directory, "$id.jpg")
@@ -59,7 +71,10 @@ internal class EpubBooks(private val context: Context) {
     suspend fun open(file: File): Publication {
         val asset = assets.retrieve(file).getOrElse { throw IOException("无法识别 EPUB 文件") }
         val pub = try {
-            opener.open(asset, allowUserInteraction = false).getOrElse { throw IOException("EPUB 损坏、加密或格式不受支持") }
+            opener.open(asset, allowUserInteraction = false, onCreatePublication = {
+                // Readium 3.4 invokes the per-open callback twice on the same builder.
+                if (container !is ReaderDocuments) container = ReaderDocuments(container, manifest)
+            }).getOrElse { throw IOException("EPUB 损坏、加密或格式不受支持") }
         } catch (error: Throwable) {
             asset.close()
             throw error
