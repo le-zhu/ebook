@@ -37,6 +37,7 @@ data class ReaderUiState(
     val layoutMode: LayoutMode = LayoutMode.ORIGINAL,
     val panel: ReaderPanel? = null,
     val footnote: String? = null,
+    val auxiliaryPage: Locator? = null,
     val canReturnFromSearch: Boolean = false,
     val searchHighlight: Locator? = null,
     val preferences: ReaderPreferences = ReaderPreferences.Default,
@@ -63,6 +64,7 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
     internal val awaitingSeek get() = seekTarget != null
     private var sectionJob: Job? = null
     private var linkLookup: Job? = null
+    private var linkOrigin: Locator? = null
     private var locations: ReadingLocations? = null
     internal val search = BookSearch(viewModelScope)
 
@@ -152,6 +154,7 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
     }
 
     private fun goToTarget(index: Int?, href: String?): Boolean {
+        linkLookup?.cancel()
         if (index == null) return false
         cancelSeek()
         val pub = publication ?: return false
@@ -199,7 +202,11 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
         }
     }
 
-    internal fun readingSurfaceTouched() { if (state.value.previewProgress != null) cancelSeek() }
+    internal fun readingSurfaceTouched() {
+        linkLookup?.cancel()
+        linkOrigin = null
+        if (state.value.previewProgress != null) cancelSeek()
+    }
 
     private fun cancelSeek() {
         seekJob?.cancel()
@@ -218,6 +225,7 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
     fun removeBookmark(key: String) { viewModelScope.launch { library.removeBookmark(id, key) } }
     fun toggleControls() { state.update { it.copy(controlsVisible = !it.controlsVisible) } }
     fun openPanel(panel: ReaderPanel) {
+        linkLookup?.cancel()
         if (state.value.panel == ReaderPanel.SEARCH && panel != ReaderPanel.SEARCH) search.dismiss()
         state.update { it.copy(panel = panel, controlsVisible = true) }
     }
@@ -236,8 +244,22 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
     fun submitSearch() = search.start { library.open(id, preloadPositions = false) }
 
     fun readSearchHit(hit: Locator) {
-        if (navigateWithReturn(highlight = hit) { it.go(hit, false) }) {
+        val nav = navigator ?: return
+        val origin = nav.currentLocator.value
+        cancelSeek()
+        if (nav.go(hit, false)) {
+            rememberReturn(origin, hit)
             dismissPanel(ReaderPanel.SEARCH)
+        }
+    }
+
+    // The WebView which received the click knows its position before Readium publishes it.
+    internal fun documentLink(resource: Link, progression: Double, jumped: Boolean) {
+        if (!progression.isFinite()) return
+        viewModelScope.launch {
+            val origin = publication?.locatorFromLink(resource)
+                ?.copyWithLocations(progression = progression.coerceIn(0.0, 1.0)) ?: return@launch
+            if (jumped) rememberReturn(origin, null) else linkOrigin = origin
         }
     }
 
@@ -245,8 +267,8 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
         linkLookup?.cancel()
         val book = publication ?: return false
         val nav = navigator ?: return false
-        if (link.url().fragment == null && noteHtml == null) return navigateWithReturn { it.go(link, false) }
-        val origin = nav.currentLocator.value
+        val origin = linkOrigin ?: nav.currentLocator.value
+        linkOrigin = null
         linkLookup = viewModelScope.launch {
             val text = withContext(Dispatchers.IO) {
                 val body = try { book.noteAt(link) }
@@ -254,9 +276,18 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
                 catch (_: Exception) { null }
                 body ?: noteHtml?.let(::publicationText)
             }
-            linkLookup = null
-            if (navigator !== nav || !samePlace(origin, nav.currentLocator.value)) return@launch
-            if (!text.isNullOrBlank()) showFootnote(text) else navigateWithReturn { it.go(link, false) }
+            if (navigator !== nav) return@launch
+            if (!text.isNullOrBlank()) {
+                state.update { it.copy(footnote = text) }
+                return@launch
+            }
+            val target = book.locatorFromLink(link) ?: return@launch
+            if (book.readingOrder.indexOfFirstWithHref(target.href) == null) {
+                if (target.mediaType.isHtml) state.update { it.copy(auxiliaryPage = target) }
+                return@launch
+            }
+            cancelSeek()
+            if (nav.go(target, false)) rememberReturn(origin, null)
         }
         return true
     }
@@ -269,18 +300,18 @@ class ReaderViewModel(private val id: String, private val library: LocalLibrary,
     }
 
     fun dismissFootnote() { state.update { it.copy(footnote = null) } }
+    fun dismissAuxiliaryPage() {
+        linkLookup?.cancel()
+        state.update { it.copy(auxiliaryPage = null) }
+    }
 
-    private inline fun navigateWithReturn(highlight: Locator? = null, navigate: (EpubNavigatorFragment) -> Boolean): Boolean {
-        val nav = navigator ?: return false
-        val origin = nav.currentLocator.value
-        cancelSeek()
-        if (!navigate(nav)) return false
+    private fun rememberReturn(origin: Locator, highlight: Locator?) {
         if (!saved.contains("searchOrigin")) saved["searchOrigin"] = origin.toJSON().toString()
-        state.update { it.copy(canReturnFromSearch = true, searchHighlight = highlight, controlsVisible = true) }
-        return true
+        state.update { it.copy(canReturnFromSearch = true, searchHighlight = highlight, controlsVisible = true, auxiliaryPage = null) }
     }
 
     fun returnFromSearch() {
+        linkLookup?.cancel()
         val origin = saved.get<String>("searchOrigin")?.let { Locator.fromJSON(JSONObject(it)) } ?: return
         cancelSeek()
         if (navigator?.go(origin, false) == true) finishSearchVisit()

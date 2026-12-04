@@ -1,7 +1,7 @@
 (function installFootnotes() {
-    if (document.ebookFootnotesReady) return;
-    if (document.readyState !== "complete") {
-        window.addEventListener("load", installFootnotes, { once: true });
+    if (document.ebookFootnotesReady || !window.EbookFootnotes) return;
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", installFootnotes, { once: true });
         return;
     }
     document.ebookFootnotesReady = true;
@@ -94,6 +94,66 @@
             link.setAttribute("epub:type", "noteref");
         }
     }
+    // Readium paginates by HTML id. Make legacy named anchors addressable in the rendered DOM.
+    for (const anchor of document.querySelectorAll("a[name]")) {
+        const name = anchor.getAttribute("name");
+        if (!name || document.getElementById(name)) continue;
+        if (!anchor.id) anchor.id = name;
+        else {
+            const alias = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+            alias.id = name;
+            anchor.prepend(alias);
+        }
+    }
+
+    function progression() {
+        const root = document.scrollingElement;
+        const style = document.documentElement.style;
+        const scroll = ["--USER__view", "--USER__scroll"].some(key => style.getPropertyValue(key).trim() === "readium-scroll-on");
+        const vertical = getComputedStyle(document.documentElement).writingMode.startsWith("vertical");
+        return scroll && !vertical ? scrollY / root.scrollHeight : Math.abs(scrollX) / root.scrollWidth;
+    }
+
+    function noteBody(target) {
+        for (let el = target; el; el = el.parentElement) {
+            const type = el.getAttributeNS("http://www.idpf.org/2007/ops", "type") || el.getAttribute("epub:type") || "";
+            if (/(?:^|\s)(?:footnote|endnote)(?:\s|$)/.test(type) ||
+                /(?:^|\s)doc-(?:footnote|endnote)(?:\s|$)/.test(el.getAttribute("role") || "")) return el;
+        }
+        return null;
+    }
+
+    // Handle a local jump in the very document that received it, before a browser hash-scroll.
+    document.body.addEventListener("click", event => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const link = event.target instanceof Element && event.target.closest("a");
+        if (!link || link.hasAttribute("download") || (link.getAttribute("target") || "_self").toLowerCase() !== "_self") return;
+        const href = link.getAttribute("href") ?? link.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+        if (href == null) return;
+        let url;
+        try { url = new URL(href, link.baseURI); } catch (_) { return; }
+        if (url.href.split("#", 1)[0] !== location.href.split("#", 1)[0]) {
+            if (url.origin === location.origin) window.EbookFootnotes.documentLink(progression(), false);
+            return;
+        }
+        if (!url.href.includes("#")) return;
+        let id;
+        try { id = decodeURIComponent(url.hash.slice(1)); } catch (_) { return; }
+        const target = document.getElementById(id);
+        const note = noteBody(target) || (link.getAttribute("epub:type") === "noteref" && target);
+        if (note && note.textContent.trim()) {
+            event.preventDefault();
+            window.EbookFootnotes.showNoteHtml(note.innerHTML);
+            return;
+        }
+        const origin = progression();
+        if (target) {
+            if (!readium.scrollToId(target.id)) return;
+        } else if (!id || id.toLowerCase() === "top") readium.scrollToStart();
+        else return;
+        event.preventDefault();
+        window.EbookFootnotes.documentLink(origin, true);
+    });
     document.addEventListener("contextmenu", event => {
         if (!(event.target instanceof Element)) return;
         const marker = event.target.closest("a[href], button.ebook-inline-footnote");

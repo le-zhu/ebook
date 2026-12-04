@@ -160,8 +160,8 @@ private fun EbookApp(repository: LocalLibrary, imports: ImportViewModel, activit
                 ReaderScreen(
                     viewModel = readerViewModel,
                     onNavigateBack = { navController.popBackStack() },
-                    readerContent = { modifier, state, palette ->
-                        EpubContent(activity, readerViewModel, state, palette, modifier)
+                    readerContent = { modifier, state, palette, auxiliary ->
+                        EpubContent(activity, readerViewModel, state, palette, modifier, auxiliary)
                     },
                 )
             }

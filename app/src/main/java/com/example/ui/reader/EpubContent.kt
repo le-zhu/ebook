@@ -19,11 +19,14 @@ import androidx.fragment.app.FragmentContainerView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withStarted
 import com.example.model.LayoutMode
+import com.example.data.READER_LINKS_ASSET
 import com.example.model.PageTurnMode
 import com.example.ui.theme.ReaderColorPalette
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import com.example.R
+import com.example.ui.publicationText
 import org.readium.r2.navigator.html.HtmlDecorationTemplate
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.HyperlinkNavigator
@@ -34,14 +37,19 @@ import org.readium.r2.navigator.preferences.Color
 import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.publication.Link
+import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.util.AbsoluteUrl
 import kotlin.coroutines.resume
 
 // Register once so the stylesheet also reaches preloaded chapters.
 private interface ReaderDocumentStyle : Decoration.Style
 
-private class InlineFootnotes(private val show: (String) -> Unit) {
-    @JavascriptInterface fun showNote(text: String) = show(text)
+private class DocumentLinks(private val resource: Link, private val model: ReaderViewModel, private val auxiliary: Boolean) {
+    @JavascriptInterface fun showNote(text: String) = model.showFootnote(text)
+    @JavascriptInterface fun showNoteHtml(html: String) = showNote(publicationText(html))
+    @JavascriptInterface fun documentLink(progression: Double, jumped: Boolean) {
+        if (!auxiliary) model.documentLink(resource, progression, jumped)
+    }
 }
 
 @Composable
@@ -51,13 +59,14 @@ internal fun EpubContent(
     state: ReaderUiState,
     palette: ReaderColorPalette,
     modifier: Modifier,
+    auxiliaryPage: Locator? = null,
 ) {
     val publication = model.publication ?: return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val configuration = remember(activity, model) {
+    val configuration = remember(activity, model, auxiliaryPage != null) {
         val css = activity.resources.openRawResource(R.raw.reader_document).bufferedReader().use { it.readText() }
-        EpubNavigatorFragment.Configuration().apply {
-            registerJavascriptInterface("EbookFootnotes") { InlineFootnotes(model::showFootnote) }
+        EpubNavigatorFragment.Configuration(servedAssets = listOf(READER_LINKS_ASSET)).apply {
+            registerJavascriptInterface("EbookFootnotes") { resource -> DocumentLinks(resource, model, auxiliaryPage != null) }
             decorationTemplates[ReaderDocumentStyle::class] =
                 HtmlDecorationTemplate(layout = HtmlDecorationTemplate.Layout.BOUNDS, stylesheet = css)
         }
@@ -82,10 +91,6 @@ internal fun EpubContent(
     val latestSettings by rememberUpdatedState(settings)
     var container by remember { mutableStateOf<FragmentContainerView?>(null) }
     var navigator by remember { mutableStateOf<EpubNavigatorFragment?>(null) }
-    var pageLoad by remember(publication) { mutableIntStateOf(0) }
-    val noteGestures = remember(activity) {
-        activity.resources.openRawResource(R.raw.footnote_gestures).bufferedReader().use { it.readText() }
-    }
     AndroidView(
         modifier = modifier.background(palette.background)
             .pointerInput(model) {
@@ -108,7 +113,8 @@ internal fun EpubContent(
         val manager = activity.supportFragmentManager
         val nav = lifecycle.withStarted {
             val factory = EpubNavigatorFactory(publication).createFragmentFactory(
-                initialLocator = model.locator, initialPreferences = latestSettings,
+                initialLocator = auxiliaryPage ?: model.locator, initialPreferences = latestSettings,
+                readingOrder = auxiliaryPage?.let { listOf(requireNotNull(publication.linkWithHref(it.href))) },
                 configuration = configuration,
                 listener = object : EpubNavigatorFragment.Listener {
                     override fun shouldFollowInternalLink(
@@ -119,30 +125,32 @@ internal fun EpubContent(
                     override fun onExternalLinkActivated(url: AbsoluteUrl) {}
                 },
                 paginationListener = object : EpubNavigatorFragment.PaginationListener {
-                    override fun onPageLoaded() { pageLoad++ }
-
                     override fun onPageChanged(pageIndex: Int, totalPages: Int, locator: org.readium.r2.shared.publication.Locator) {
-                        if (model.awaitingSeek) model.moved(locator, totalPages)
+                        if (auxiliaryPage == null && model.awaitingSeek) model.moved(locator, totalPages)
                     }
                 },
             )
             val fragment = factory.instantiate(activity.classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
-            manager.beginTransaction().setReorderingAllowed(true).add(host.id, fragment).commitNow()
+            manager.beginTransaction().setReorderingAllowed(true).add(host, fragment, null).commitNow()
             fragment
         }
         val listener = object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
                 val x = event.point.x / host.width.coerceAtLeast(1)
-                if (nav.overflow.value.scroll || x in 0.25f..0.75f) model.toggleControls()
+                if (nav.overflow.value.scroll || x in 0.25f..0.75f) {
+                    if (auxiliaryPage != null) return false
+                    model.toggleControls()
+                }
                 else if ((x > 0.75f) == (nav.overflow.value.readingProgression == ReadingProgression.LTR)) nav.goForward(true)
                 else nav.goBackward(true)
                 return true
             }
         }
         try {
-            model.attach(nav)
             navigator = nav
             nav.addInputListener(listener)
+            if (auxiliaryPage != null) awaitCancellation()
+            model.attach(nav)
             nav.currentLocator.collect { model.moved(it) }
         } finally {
             nav.removeInputListener(listener)
@@ -151,10 +159,8 @@ internal fun EpubContent(
             if (!manager.isDestroyed && nav.isAdded) manager.beginTransaction().remove(nav).commitNowAllowingStateLoss()
         }
     }
-    LaunchedEffect(navigator, pageLoad, state.currentChapterIndex) {
-        navigator?.evaluateJavascript(noteGestures)
-    }
     LaunchedEffect(navigator, state.searchHighlight) {
+        if (auxiliaryPage != null) return@LaunchedEffect
         val decorations = state.searchHighlight?.let {
             listOf(Decoration("match", it, Decoration.Style.Highlight(0xffffbd48.toInt())))
         }.orEmpty()

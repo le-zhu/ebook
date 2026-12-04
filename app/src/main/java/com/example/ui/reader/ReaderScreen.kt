@@ -5,12 +5,14 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -28,6 +30,8 @@ import com.example.ui.EbookBottomSheet
 import com.example.ui.EbookTextButton
 import com.example.ui.SheetFixedContent
 import com.example.ui.SheetScrollBody
+import com.example.ui.SheetScrollSection
+import org.readium.r2.shared.publication.Locator
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.BookmarkNotice
@@ -48,7 +52,7 @@ fun ReaderScreen(
     viewModel: ReaderViewModel,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    readerContent: @Composable (Modifier, ReaderUiState, ReaderColorPalette) -> Unit,
+    readerContent: @Composable (Modifier, ReaderUiState, ReaderColorPalette, Locator?) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -102,7 +106,7 @@ fun ReaderScreen(
         }
     }
 
-    BackHandler(enabled = uiState.canReturnFromSearch && panel == null && uiState.footnote == null) {
+    BackHandler(enabled = uiState.canReturnFromSearch && panel == null && uiState.footnote == null && uiState.auxiliaryPage == null) {
         viewModel.returnFromSearch()
     }
     val readingColors = if (palette.isDark == isSystemDark) colorScheme else appColorScheme(palette.isDark)
@@ -142,10 +146,18 @@ fun ReaderScreen(
             onSeekPreview = viewModel::previewSeek,
             onSeekFinished = viewModel::finishSeek,
             onOpenSettings = { viewModel.openPanel(ReaderPanel.SETTINGS) },
-            readerContent = { slotModifier -> readerContent(slotModifier, uiState, palette) },
+            readerContent = { slotModifier -> readerContent(slotModifier, uiState, palette, null) },
             modifier = modifier,
         )
 
+        uiState.auxiliaryPage?.let { page ->
+            EbookBottomSheet(viewModel::dismissAuxiliaryPage, Modifier.testTag("auxiliary_sheet").fillMaxHeight(ListSheetHeightFraction)) {
+                SheetFixedContent {
+                    Text(page.title ?: stringResource(R.string.reader_auxiliary_page), Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.titleLarge)
+                }
+                SheetScrollSection { viewport -> key(page) { readerContent(viewport, uiState, palette, page) } }
+            }
+        }
         uiState.footnote?.let {
             FootnoteSheet(it, viewModel::dismissFootnote)
             return@MaterialTheme

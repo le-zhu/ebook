@@ -34,6 +34,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.shared.publication.Href
+import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.services.locateProgression
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -71,6 +73,14 @@ class ReaderActionsTest {
         if (this is ViewPager) return this
         if (this is ViewGroup) for (i in 0 until childCount) getChildAt(i).findPager()?.let { return it }
         return null
+    }
+
+    private fun navigators() = ui.activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
+
+    @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
+    private fun follow(nav: EpubNavigatorFragment, href: String) {
+        val listener = nav.javaClass.getMethod("getListener\$readium_navigator").invoke(nav) as EpubNavigatorFragment.Listener
+        assertFalse(listener.shouldFollowInternalLink(Link(Href(href)!!), null))
     }
 
     private fun importTestBook(title: String, description: String? = null, extraText: String = ""): String {
@@ -789,15 +799,9 @@ class ReaderActionsTest {
             assertEquals(0, ui.runOnIdle { fragment()?.view?.findPager()?.currentItem })
         }
         checkNote("跨章节注释 & 说明。")
-        ui.runOnIdle {
-            val nav = requireNotNull(fragment())
-            val listener = EpubNavigatorFragment::class.java.getMethod("getListener\$readium_navigator")
-                .invoke(nav) as EpubNavigatorFragment.Listener
-            val link = org.readium.r2.shared.publication.Link(href = org.readium.r2.shared.publication.Href("b.xhtml#tail")!!)
-            assertFalse(listener.shouldFollowInternalLink(link, null))
-        }
-        checkNote("尾注正文。")
         val inline = ui.runOnIdle { requireNotNull(shadowOf(webView).getJavascriptInterface("EbookFootnotes")) }
+        ui.runOnIdle { follow(requireNotNull(fragment()), "b.xhtml#tail") }
+        checkNote("尾注正文。")
         val show = inline.javaClass.getMethod("showNote", String::class.java).apply { isAccessible = true }
         val longNote = (1..80).joinToString("\n") { "由原书提供的行内注释，第 ${it} 行。" }
         runBlocking(Dispatchers.IO) { show.invoke(inline, longNote) }
@@ -805,25 +809,65 @@ class ReaderActionsTest {
     }
 
     @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
+    @Test fun auxiliaryDocumentOpensWithItsOwnNavigatorAndLinksBackIntoTheBook() {
+        val id = importTestBook("附页测试", extraText = """<a href="nav.xhtml">书内导航</a>""")
+        find("book_grid_card_$id").performClick()
+        ui.waitUntil(10000) { ui.runOnIdle { navigators().singleOrNull()?.view?.findPager()?.currentItem == 0 } }
+        val main = ui.runOnIdle { navigators().single() }
+        fun openAuxiliary() {
+            ui.runOnIdle { follow(main, "nav.xhtml") }
+            find("auxiliary_sheet").assertIsDisplayed()
+            ui.waitUntil(10000) { ui.runOnIdle {
+                (navigators().last().view as? ViewGroup)?.descendants?.filterIsInstance<WebView>()
+                    ?.any { shadowOf(it).lastLoadedUrl?.endsWith("/nav.xhtml") == true } == true
+            } }
+            ui.onNodeWithTag("return_from_search").assertDoesNotExist()
+        }
+        openAuxiliary()
+        ui.onNodeWithContentDescription("关闭面板").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        ui.waitUntil(5000) { ui.runOnIdle { navigators().size == 1 } }
+        assertEquals(0, ui.runOnIdle { main.view?.findPager()?.currentItem })
+        openAuxiliary()
+        ui.runOnIdle { follow(navigators().last(), "b.xhtml#section") }
+        find("return_from_search").assertIsDisplayed()
+        assertEquals(1, ui.runOnIdle { main.view?.findPager()?.currentItem })
+        find("return_from_search").performClick()
+        assertEquals(0, ui.runOnIdle { main.view?.findPager()?.currentItem })
+    }
+
+    @Test fun immediateAnchorJumpReturnsToTheDocumentThatWasTapped() {
+        val id = importTestBook("快速翻页")
+        find("book_grid_card_$id").performClick()
+        fun nav() = navigators().singleOrNull()
+        ui.waitUntil(10000) { ui.runOnIdle {
+            (nav()?.view as? ViewGroup)?.descendants?.filterIsInstance<WebView>()
+                ?.any { shadowOf(it).lastLoadedUrl?.endsWith("/b.xhtml") == true } == true
+        } }
+        ui.runOnIdle {
+            val n = requireNotNull(nav())
+            fun go(file: String) = n.go(Link(Href(file)!!), false)
+            assertTrue(go("b.xhtml"))
+            assertEquals(1, n.view?.findPager()?.currentItem)
+            assertEquals("a.xhtml", n.currentLocator.value.href.toString())
+            val page = (n.requireView() as ViewGroup).descendants.filterIsInstance<WebView>().first { shadowOf(it).lastLoadedUrl.endsWith("/b.xhtml") }
+            val bridge = shadowOf(page).getJavascriptInterface("EbookFootnotes")
+            bridge.javaClass.getMethod("documentLink", Double::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(bridge, 0.45, true)
+            assertTrue(go("a.xhtml"))
+        }
+        find("return_from_search").performClick()
+        assertEquals(1, ui.runOnIdle { nav()?.view?.findPager()?.currentItem })
+    }
+
+    @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
     @Test fun internalLinkJumpShowsReturnBarAndReturnsToOrigin() {
         val id = importTestBook("引用跳转", extraText = """<a id="back" href="a.xhtml#ref">*</a>普通说明。<a id="ref" href="b.xhtml#back"><sup>*</sup></a>""")
         find("book_grid_card_$id").performClick()
-        fun nav() = ui.activity.supportFragmentManager.fragments
-            .filterIsInstance<EpubNavigatorFragment>()
-            .firstOrNull { it.view != null }
+        fun nav() = navigators().firstOrNull { it.view != null }
         fun chapter() = ui.runOnIdle { nav()?.view?.findPager()?.currentItem }
         ui.waitUntil(10000) { chapter() == 0 }
 
-        val targetLink = org.readium.r2.shared.publication.Link(
-            href = org.readium.r2.shared.publication.Href("b.xhtml#back")!!,
-        )
-        fun triggerLink() = ui.runOnIdle {
-            val fragment = requireNotNull(nav())
-            val listener = EpubNavigatorFragment::class.java
-                .getMethod("getListener\$readium_navigator")
-                .invoke(fragment) as EpubNavigatorFragment.Listener
-            assertFalse(listener.shouldFollowInternalLink(targetLink, null))
-        }
+        fun triggerLink() = ui.runOnIdle { follow(requireNotNull(nav()), "b.xhtml#back") }
         triggerLink()
         find("return_from_search").assertExists()
         ui.waitUntil(10000) { chapter() == 1 }

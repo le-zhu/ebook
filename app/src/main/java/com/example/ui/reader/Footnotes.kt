@@ -27,7 +27,9 @@ internal suspend fun Publication.noteAt(link: Link): String? {
     if (type?.isHtml != true) return null
     val bytes = get(url)?.use { it.read().getOrNull() } ?: return null
     val parser = if (type.subtype == "xhtml+xml") Parser.xmlParser() else Parser.htmlParser()
-    val target = Jsoup.parse(bytes.inputStream(), null, "", parser).getElementById(id) ?: return null
+    val doc = Jsoup.parse(bytes.inputStream(), null, "", parser)
+    val target = doc.getElementById(id) ?: doc.getElementsByAttributeValue("name", id)
+        .firstOrNull { it.normalName() == "a" && it.attr("name") == id } ?: return null
     val note = generateSequence(target) { it.parent() }.firstOrNull { it.isNoteBody() } ?: return null
     return publicationText(note.html()).takeIf { it.isNotBlank() }
 }

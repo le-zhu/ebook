@@ -20,17 +20,38 @@ import org.readium.r2.shared.publication.indexOfFirstWithHref
 import org.readium.r2.shared.publication.services.coverFitting
 import org.readium.r2.shared.publication.services.isRestricted
 import org.readium.r2.shared.util.Url
+import org.readium.r2.shared.util.Try
+import org.readium.r2.shared.util.resource.TransformingContainer
+import org.readium.r2.shared.util.resource.map
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.getOrElse
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.epub.EpubParser
 
+internal const val READER_LINKS_ASSET = "reader-links.js"
+
 internal class EpubBooks(private val context: Context) {
     val directory = File(context.filesDir, "epub-library").apply { mkdirs() }
     private val http = DefaultHttpClient()
     private val assets = AssetRetriever(context.contentResolver, http)
-    private val opener = PublicationOpener(EpubParser(http))
+    @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
+    private val opener = PublicationOpener(EpubParser(http)) {
+        // Install the document handler during parsing, including in Readium's preloaded pages.
+        val script = """<script defer="defer" src="${EpubNavigatorFragment.assetUrl(READER_LINKS_ASSET)}"></script>"""
+        val documents = (manifest.readingOrder + manifest.resources).filter { it.mediaType?.isHtml == true }.associateBy { it.url() }
+        container = TransformingContainer(container) { url, resource ->
+            val type = documents[url]?.mediaType
+            if (type == null) resource else resource.map { bytes ->
+                // Keep the source bytes intact outside the inserted ASCII tag.
+                val charset = type.charset ?: Charsets.ISO_8859_1
+                val html = bytes.toString(charset)
+                val head = html.indexOf("</head>", ignoreCase = true)
+                Try.success(if (head < 0) bytes else StringBuilder(html).insert(head, script).toString().toByteArray(charset))
+            }
+        }
+    }
 
     fun file(id: String) = File(directory, "$id.epub")
     fun cover(id: String) = File(directory, "$id.jpg")
